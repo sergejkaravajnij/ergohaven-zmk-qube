@@ -19,15 +19,12 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/usb.h>
 
 #include "battery_status.h"
-#include "fonts.h"
 
 #if IS_ENABLED(CONFIG_ZMK_DONGLE_DISPLAY_DONGLE_BATTERY)
     #define SOURCE_OFFSET 1
 #else
     #define SOURCE_OFFSET 0
 #endif
-
-#define NBAT (ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT + SOURCE_OFFSET)
 
 static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
 
@@ -37,41 +34,88 @@ struct battery_state {
     bool usb_present;
 };
 
-char battery_text[NBAT][24];
+struct battery_object {
+    lv_obj_t *symbol;
+    lv_obj_t *label;
+} battery_objects[ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT + SOURCE_OFFSET];
 
-static void set_battery_symbol(lv_obj_t *label, struct battery_state state) {
-    LOG_DBG("source: %d, level: %d, usb: %d", state.source, state.level, state.usb_present);
+static lv_color_t battery_image_buffer[ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT + SOURCE_OFFSET][102 * 5];
 
-    if (state.source >= NBAT) {
-        return;
+static void draw_battery(lv_obj_t *canvas, uint8_t level, bool usb_present) {
+
+    if (level < 1)
+    {
+        lv_canvas_fill_bg(canvas, lv_palette_main(LV_PALETTE_RED), LV_OPA_COVER);
+    } else if (level <= 10) {
+        lv_canvas_fill_bg(canvas, lv_palette_main(LV_PALETTE_YELLOW), LV_OPA_COVER);
+    } else {
+        lv_canvas_fill_bg(canvas, lv_color_white(), LV_OPA_COVER);
     }
 
-    const char* BAT_ICON[] = {"󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"};
-    const char* bat_icon = BAT_ICON[state.level / 10];
 
-    const char* bat_color = "ffffff";
-    if (state.level < 5)
-        bat_color = "ff0000";
-    else if (state.level < 10)
-        bat_color = "ffff00";
+    lv_draw_rect_dsc_t rect_fill_dsc;
+    lv_draw_rect_dsc_init(&rect_fill_dsc);
+    rect_fill_dsc.bg_color = lv_color_black();
 
-    if (state.level > 0)
-        snprintf(battery_text[state.source], sizeof(battery_text[state.source]),
-            "#%s %s %i#", bat_color, bat_icon, state.level);
-    else
-        snprintf(battery_text[state.source], sizeof(battery_text[state.source]),
-            "#%s %s ?#", bat_color, bat_icon);
-    char text[NBAT*sizeof(battery_text[0])] = "";
-    int idx = 0;
-    for (int i = 0; i < NBAT; ++i)
-        idx += snprintf(&text[idx], sizeof(text) - idx, "%s%s", i == 0 ? "" : "  ", battery_text[i]);
 
-    lv_label_set_text(label, idx ? text : "");
+
+    lv_canvas_set_px(canvas, 0, 0, lv_color_black());
+    lv_canvas_set_px(canvas, 0, 4, lv_color_black());
+    lv_canvas_set_px(canvas, 101, 0, lv_color_black());
+    lv_canvas_set_px(canvas, 101, 4, lv_color_black());
+
+    if (level <= 99 && level > 0)
+    {
+        lv_canvas_draw_rect(canvas, level, 1, 100 - level, 3, &rect_fill_dsc);
+        lv_canvas_set_px(canvas, 100, 1, lv_color_black());
+        lv_canvas_set_px(canvas, 100, 2, lv_color_black());
+        lv_canvas_set_px(canvas, 100, 3, lv_color_black());
+    }
+
+}
+
+static void set_battery_symbol(lv_obj_t *widget, struct battery_state state) {
+    if (state.source >= ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT + SOURCE_OFFSET) {
+        return;
+    }
+    LOG_DBG("source: %d, level: %d, usb: %d", state.source, state.level, state.usb_present);
+    lv_obj_t *symbol = battery_objects[state.source].symbol;
+    lv_obj_t *label = battery_objects[state.source].label;
+
+    draw_battery(symbol, state.level, state.usb_present);
+
+    if (state.level > 0) {
+        lv_obj_set_style_text_color(label, lv_color_white(), 0);
+        lv_label_set_text_fmt(label, "%4u", state.level);
+    } else {
+        lv_obj_set_style_text_color(label, lv_palette_main(LV_PALETTE_RED), 0);
+        lv_label_set_text(label, "X");
+    }
+
+    if (state.level < 1)
+    {
+        lv_obj_set_style_text_color(label, lv_palette_main(LV_PALETTE_RED), 0);
+        lv_label_set_text(label, "X");
+    } else if (state.level <= 10) {
+        lv_obj_set_style_text_color(label, lv_palette_main(LV_PALETTE_YELLOW), 0);
+        lv_label_set_text_fmt(label, "%4u", state.level);
+    } else {
+        lv_obj_set_style_text_color(label, lv_color_white(), 0);
+        lv_label_set_text_fmt(label, "%4u", state.level);
+    }
+
+
+
+    lv_obj_clear_flag(symbol, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(symbol);
+    lv_obj_clear_flag(label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(label);
+
 }
 
 void battery_status_update_cb(struct battery_state state) {
     struct zmk_widget_dongle_battery_status *widget;
-    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_battery_symbol(widget->label, state); }
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_battery_symbol(widget->obj, state); }
 }
 
 static struct battery_state peripheral_battery_status_get_state(const zmk_event_t *eh) {
@@ -79,7 +123,6 @@ static struct battery_state peripheral_battery_status_get_state(const zmk_event_
     return (struct battery_state){
         .source = ev->source + SOURCE_OFFSET,
         .level = ev->state_of_charge,
-        .usb_present = zmk_usb_is_powered(),
     };
 }
 
@@ -119,17 +162,26 @@ ZMK_SUBSCRIPTION(widget_dongle_battery_status, zmk_usb_conn_state_changed);
 
 int zmk_widget_dongle_battery_status_init(struct zmk_widget_dongle_battery_status *widget, lv_obj_t *parent) {
     widget->obj = lv_obj_create(parent);
-    lv_obj_set_size(widget->obj, 286, 40);
 
-    widget->label = lv_label_create(widget->obj);
-    lv_obj_align(widget->label, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_text_font(widget->label, &nerd_fonts_small, 0);
-    lv_label_set_recolor(widget->label, true);
+    lv_obj_set_size(widget->obj, 240, 40);
 
-    for (int i = 0; i < NBAT; ++i)
-        set_battery_symbol(
-            widget->label,
-            (struct battery_state){.source = i, .level = 0, .usb_present = false});
+    for (int i = 0; i < ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT + SOURCE_OFFSET; i++) {
+        lv_obj_t *image_canvas = lv_canvas_create(widget->obj);
+        lv_obj_t *battery_label = lv_label_create(widget->obj);
+
+        lv_canvas_set_buffer(image_canvas, battery_image_buffer[i], 102, 5, LV_IMG_CF_TRUE_COLOR);
+
+        lv_obj_align(image_canvas, LV_ALIGN_BOTTOM_MID, -60 +(i * 120), -8);
+        lv_obj_align(battery_label, LV_ALIGN_TOP_MID, -60 +(i * 120), 0);
+
+        lv_obj_add_flag(image_canvas, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(battery_label, LV_OBJ_FLAG_HIDDEN);
+
+        battery_objects[i] = (struct battery_object){
+            .symbol = image_canvas,
+            .label = battery_label,
+        };
+    }
 
     sys_slist_append(&widgets, &widget->node);
 
